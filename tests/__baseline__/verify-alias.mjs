@@ -25,11 +25,13 @@ const ALIAS_TOKENS = [
   "dv","devin","devin-cli","morph","morphllm",
   "muse","muse-ai","meta-model-api",
   "muse-code","muse-subscription",
-  "nace","drex",
-  "runcrate","sensenova","ollama-local",
   "br","bedrock","aws-bedrock",
   "brx","bedrock-xai","bedrock-grok",
   "nous","nous-portal","nous-research","ns",
+  "odg","opendesign","opendesign-go","dr","relay","deeprelay",
+  "qc","qctp","qwencloud","qwen-cloud",
+  "nace","drex",
+  "runcrate","sensenova","ollama-local",
 ];
 
 // Sort idToAlias by key — runtime accesses by key, order is irrelevant (content-based)
