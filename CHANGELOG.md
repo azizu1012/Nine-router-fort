@@ -1,3 +1,8 @@
+# Unreleased
+
+## Fixes
+- **Claude Code / Cowork**: stop classifying normal long, tool-heavy Claude sessions as orchestrator sub-agents, so a provider 503 reaches the combo instead of turning into a synthetic HTTP 200. When the fallback does apply, answer in the client's own wire format — Anthropic Message/SSE with `event:` frames, OpenAI chat, or Responses — and let a combo try its remaining members before accepting the degraded 200 (`x-9r-subagent-fallback`).
+
 # v0.5.123 (2026-11-22)
 
 ## Features

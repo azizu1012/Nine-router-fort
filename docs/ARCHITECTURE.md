@@ -239,6 +239,14 @@ flowchart TD
 
 Fallback decisions are driven by `open-sse/services/accountFallback.js` using status codes and error-message heuristics.
 
+### Sub-agent graceful degradation
+
+`open-sse/utils/subAgentFallback.js` recognizes an orchestrator sub-agent so a provider failure can degrade one turn instead of aborting the parent run. The explicit `"You are an expert software engineer"` system marker is the strong signal; a shape heuristic (more than 5 messages, tools present, more than 3 assistant thinking turns) covers clients that do not set it.
+
+Claude Code / Cowork match that shape by nature (tool-heavy agent sessions), but their Messages parser rejects a synthetic 200 as malformed. They are therefore excluded from the shape heuristic — via `clientTool === "claude"` or a system prompt containing `"You are Claude Code"` — while the explicit marker still opts in.
+
+`handleSubAgentError` returns HTTP 200 with a JSON `_subagent_error` payload encoded in the caller's wire format: an Anthropic `Message` / SSE with proper `event:` frames, OpenAI chat completions, or a Responses object / SSE. SSE responses always include event names, and every fallback carries `x-9r-subagent-fallback: 1`. `handleComboChat` treats that header as a degraded success: it tries the remaining combo members first and returns the fallback only when no member can serve the request, so the synthetic 200 cannot mask a healthy model.
+
 ## OAuth Onboarding and Token Refresh Lifecycle
 
 ```mermaid

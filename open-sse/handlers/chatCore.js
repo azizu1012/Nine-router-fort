@@ -491,8 +491,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     // An orchestrator sub-agent cannot recover from a failed provider call, and a
     // hard error frame aborts its whole run. Answer with a 200 carrying a
     // machine-readable reason so the parent can degrade instead of crashing.
-    if (isSubAgentRequest(body)) {
-      return { success: true, response: handleSubAgentError(body, error, sourceFormat) };
+    if (isSubAgentRequest(body, clientTool)) {
+      return { success: true, response: handleSubAgentError(body, error, sourceFormat, stream) };
     }
 
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
@@ -571,8 +571,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
     // See the transport-failure branch above: same graceful degradation for a
     // sub-agent, so a 429/402 from one provider does not kill the parent run.
-    if (isSubAgentRequest(body)) {
-      return { success: true, response: handleSubAgentError(body, new Error(message), sourceFormat) };
+    if (isSubAgentRequest(body, clientTool)) {
+      return { success: true, response: handleSubAgentError(body, new Error(message), sourceFormat, stream) };
     }
 
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));

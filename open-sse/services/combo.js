@@ -467,6 +467,7 @@ export async function handleComboChat({
   let earliestRetryAfter = null;
   let lastStatus = null;
   let requestScopedResult = null;
+  let subAgentFallback = null;
 
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
@@ -480,6 +481,22 @@ export async function handleComboChat({
       // otherwise be delivered as a successful empty answer with no failover.
       // Peek the stream for real content before committing to this candidate.
       if (result.ok) {
+        // A sub-agent degradation is a 200 by design, but it is not a real
+        // success: try the remaining members first, then fall back to it when
+        // nothing else can serve the request.
+        if (result.headers?.get?.("x-9r-subagent-fallback") === "1") {
+          if (i === rotatedModels.length - 1) {
+            log.warn("COMBO", `Model ${modelStr} degraded to a sub-agent fallback (last candidate), returning it`);
+            return result;
+          }
+          log.warn("COMBO", `Model ${modelStr} degraded to a sub-agent fallback, trying next`);
+          // Keep the body readable: the fallback is returned if no later member
+          // can serve the request. It is an in-memory Response, so not draining
+          // it holds no upstream resource.
+          subAgentFallback = result;
+          continue;
+        }
+
         let peeked = null;
         try {
           peeked = await peekComboResponse(result, log);
@@ -621,6 +638,14 @@ export async function handleComboChat({
       if (!lastStatus) lastStatus = 500;
       log.warn("COMBO", `Model ${modelStr} threw error, trying next`, { error: lastError });
     }
+  }
+
+  // No member served the request, but at least one degraded to a sub-agent
+  // fallback. That 200 is the intended outcome for an orchestrator sub-agent:
+  // returning a hard error here would abort the parent's whole run.
+  if (subAgentFallback) {
+    log.warn("COMBO", "No model served the request; returning the sub-agent fallback");
+    return subAgentFallback;
   }
 
   // At least one member rejected the request itself. Hand back that member's own
