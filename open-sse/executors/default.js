@@ -1,7 +1,7 @@
 import { BaseExecutor } from "./base.js";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
-import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
+import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, mergeAnthropicBeta } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
@@ -9,11 +9,28 @@ import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
-import { clampResponsesMaxOutputTokens, ensureReasoningEncryptedContentInclude } from "../translator/formats/responsesApi.js";
-import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
+import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { claudeTlsFetch, isClaudeTlsReady, isClaudeTlsCertError, disableClaudeTls } from "../services/claudeTlsClient.js";
+import { clampResponsesMaxOutputTokens, ensureReasoningEncryptedContentInclude } from "../translator/formats/responsesApi.js";
 import { MUSE_PROVIDER_ID } from "../config/providerIds.js";
 import { createMuseContinuationStream, shouldContinueMuseResponse } from "../services/museContinuation.js";
+
+// wreq-js drives the proxy tunnel itself, so proxyAwareFetch hands it the resolved proxy URL.
+// A cert failure (TLS-inspecting proxy/antivirus) replays once on the native path, which owns the insecure fallback.
+const CLAUDE_TLS_DIRECT_FETCH = Object.assign(
+  async (url, options, proxyUrl) => {
+    try {
+      return await claudeTlsFetch(url, options, proxyUrl);
+    } catch (error) {
+      if (!isClaudeTlsCertError(error)) throw error;
+      disableClaudeTls(error.message);
+      const { directFetch, proxyUrl: _proxyUrl, ...nativeOptions } = options;
+      return proxyAwareFetch(url, nativeOptions, proxyUrl ? { enabled: true, url: proxyUrl } : null);
+    }
+  },
+  { proxyCapable: true }
+);
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -100,44 +117,18 @@ export class DefaultExecutor extends BaseExecutor {
     super(provider, PROVIDERS[provider] || PROVIDERS.openai);
   }
 
-  transformRequest(model, body, stream, credentials) {
-    let transformed = this.applyJsonSchemaFallback(this.applyNousAttribution(model, body, stream, credentials));
-
-    if (transformed && typeof transformed === "object") {
-      // OpenAI-compatible upstreams (NVIDIA NIM, DeepSeek) reject `stream_options` on
-      // non-streaming requests with 400 "Stream options can only be defined when stream=True".
-      if (stream !== true && transformed.stream_options !== undefined && transformed.stream !== true) {
-        if (transformed === body) transformed = { ...transformed };
-        delete transformed.stream_options;
-      }
-      // quirk: some openai-compatible providers reject Anthropic's client_metadata field
-      if (this.config.quirks?.dropClientMetadata) {
-        delete transformed.client_metadata;
-      }
-      stripUnsupportedParams(this.provider, model, transformed);
-      // Safety net: strict Responses upstreams (Meta Muse) reject max_output_tokens < 16.
-      clampResponsesMaxOutputTokens(transformed);
-      // Muse is store=false: encrypted reasoning is the only chain-of-thought
-      // continuity across turns. Meta forbids combining `include` with
-      // previous_response_id, so only request it on the stateless path.
-      if (this.provider === MUSE_PROVIDER_ID && !transformed.previous_response_id) {
-        ensureReasoningEncryptedContentInclude(transformed);
-      }
+  // Gemini 4 long decode: a gemini-format request asking for more than one hop's output
+  // re-sends the same body with the top-level continuationToken until the model finishes.
+  async execute(args = {}) {
+    if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
+      await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
+    }
+    if (!args.directFetch && this.usesClaudeCodeWire(args)) {
+      args = { ...args, directFetch: CLAUDE_TLS_DIRECT_FETCH };
     }
 
-    return injectReasoningContent({ provider: this.provider, model, body: transformed });
-  }
-
-  // Muse announce-then-stop recovery. The translator already asks the model to
-  // act in the same turn, but when it still ends on "I'll now ..." the router
-  // replays the turn and nudges once, in the same client stream. Scoped to the
-  // direct provider and translated clients; fail-open (see museContinuation.js).
-  async execute(args = {}) {
     const result = await super.execute(args);
 
-    // Gemini 4 long decode: a gemini-format request asking for more than one hop's
-    // output re-sends the same body with the top-level continuationToken until the
-    // model finishes.
     if (this.config.format === "gemini" && result?.response?.ok
       && wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) {
       const nextHop = async (continuationToken) =>
@@ -145,6 +136,10 @@ export class DefaultExecutor extends BaseExecutor {
       return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
     }
 
+    // Muse announce-then-stop recovery. The translator already asks the model to
+    // act in the same turn, but when it still ends on "I'll now ..." the router
+    // replays the turn and nudges once, in the same client stream. Scoped to the
+    // direct provider and translated clients; fail-open (see museContinuation.js).
     if (!shouldContinueMuseResponse({ provider: this.provider, args, result })) return result;
 
     const original = result.response;
@@ -178,6 +173,48 @@ export class DefaultExecutor extends BaseExecutor {
         headers,
       }),
     };
+  }
+
+  // Claude OAuth to first-party Anthropic rides the Claude Code TLS/header wire once wreq-js is loaded.
+  usesClaudeCodeWire({ model, stream, credentials }) {
+    if (this.provider !== "claude") return false;
+    if (!isOfficialAnthropicBase(this.buildUrl(model, stream, 0, credentials))) return false;
+    return isClaudeTlsReady();
+  }
+
+  transformRequest(model, body, stream, credentials) {
+    let transformed = this.applyJsonSchemaFallback(this.applyNousAttribution(model, body, stream, credentials));
+
+    if (transformed && typeof transformed === "object") {
+      // OpenAI-compatible upstreams (NVIDIA NIM, DeepSeek) reject `stream_options` on
+      // non-streaming requests with 400 "Stream options can only be defined when stream=True".
+      if (stream !== true && transformed.stream_options !== undefined && transformed.stream !== true) {
+        if (transformed === body) transformed = { ...transformed };
+        delete transformed.stream_options;
+      }
+      // quirk: some openai-compatible providers reject Anthropic's client_metadata field
+      if (this.config.quirks?.dropClientMetadata) {
+        delete transformed.client_metadata;
+      }
+      stripUnsupportedParams(this.provider, model, transformed);
+      // Safety net: strict Responses upstreams (Meta Muse) reject max_output_tokens < 16.
+      clampResponsesMaxOutputTokens(transformed);
+      // Muse is store=false: encrypted reasoning is the only chain-of-thought
+      // continuity across turns. Meta forbids combining `include` with
+      // previous_response_id, so only request it on the stateless path.
+      if (this.provider === MUSE_PROVIDER_ID && !transformed.previous_response_id) {
+        ensureReasoningEncryptedContentInclude(transformed);
+      }
+    }
+
+    // Fingerprint work must happen on the final business body: token savers,
+    // schema fallbacks and reasoning injection can all reshape it.
+    return finalizeClaudeRequest(
+      injectReasoningContent({ provider: this.provider, model, body: transformed }),
+      this.provider,
+      this.config.format,
+      credentials
+    );
   }
 
   applyNousAttribution(model, body, stream, credentials) {
@@ -285,13 +322,11 @@ export class DefaultExecutor extends BaseExecutor {
     // combo silently falls through to the next model. The model id gates this:
     // a node fronting Kimi or GLM answers on its own ids and never matches, so
     // gateways that would choke on unknown beta flags are left untouched.
-    const isClaudeModel = typeof model === "string" && /^claude-/.test(model);
     const clientBeta = credentials?.rawHeaders?.["anthropic-beta"];
-    if (model && (this.provider === "claude"
-      || (this.provider?.startsWith?.("anthropic-compatible-") && isClaudeModel))) {
-      headers["Anthropic-Beta"] = mergeAnthropicBeta(selectAnthropicBeta(model, body), clientBeta);
-    } else if (this.provider === "anthropic" && clientBeta) {
+    if (this.provider === "anthropic" && clientBeta) {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
+    } else {
+      applyClaudeRequestHeaders(headers, this.provider, model, body, credentials);
     }
 
     // Claude OAuth: align x-claude-code-session-id with metadata.user_id.session_id if missing
@@ -305,8 +340,8 @@ export class DefaultExecutor extends BaseExecutor {
 
     // Strip first-party Claude Code identity headers for non-Anthropic anthropic-compatible upstreams
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
-      const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
-      const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
+      const baseUrl = credentials?.runtimeTransport?.baseUrl || credentials?.providerSpecificData?.baseUrl || "";
+      const isOfficialAnthropic = isOfficialAnthropicBase(baseUrl);
       if (!isOfficialAnthropic) {
         // Some third-party Anthropic-compatible gateways require Bearer auth in
         // addition to x-api-key. Send both (x-api-key already set above) so
@@ -336,7 +371,9 @@ export class DefaultExecutor extends BaseExecutor {
       }
     }
 
-    if (stream) headers["Accept"] = "text/event-stream";
+    // Claude Code sends application/json even for streaming; Anthropic picks SSE
+    // from the body. Keep any provider-specific Accept set above.
+    if (stream && !headers["Accept"]) headers["Accept"] = "text/event-stream";
     return headers;
   }
 
