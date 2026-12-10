@@ -33,6 +33,23 @@ describe("sub-agent fallback", () => {
     expect(isSubAgentRequest({ ...claudeBody, system: claudeBody.system[0].text }, null)).toBe(false);
   });
 
+  it("does not treat the Claude Agent SDK subagent prompt as an orchestrator", () => {
+    // Claude Code 2.1.330 uses this identity for non-interactive/subagent
+    // runs. It lacks the "You are Claude Code" prefix, so a UA that is not
+    // detected as claude (Desktop/Cowork) used to fall through to the shape
+    // heuristic and receive a synthetic 200 its parser rejects.
+    const sdkBody = {
+      ...claudeBody,
+      system: [{ type: "text", text: "You are a Claude agent, built on Anthropic's Claude Agent SDK." }],
+    };
+    expect(isSubAgentRequest(sdkBody, null)).toBe(false);
+    expect(isSubAgentRequest(sdkBody, "claude")).toBe(false);
+  });
+
+  it("still detects a non-Claude long tool-heavy session by shape", () => {
+    expect(isSubAgentRequest({ ...claudeBody, system: "You are a helpful orchestrator." }, null)).toBe(true);
+  });
+
   it("still detects the explicit orchestrator marker", () => {
     expect(isSubAgentRequest({ ...claudeBody, system: "You are an expert software engineer" }, "claude")).toBe(true);
   });

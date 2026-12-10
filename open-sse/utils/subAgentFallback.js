@@ -14,6 +14,12 @@ import { FORMATS } from "../translator/formats.js";
 
 const FALLBACK_ID = "subagent_error_fallback";
 
+// Claude Code 2.1.330 emits exactly three system-prompt identities:
+// "You are Claude Code..." (CLI), the same prefix for the Agent SDK, and
+// "You are a Claude agent, built on Anthropic's Claude Agent SDK." for
+// non-interactive/subagent runs. The last one does not contain "You are Claude Code".
+const CLAUDE_SYSTEM_MARKERS = ["You are Claude Code", "You are a Claude agent"];
+
 /**
  * Heuristic: a long tool-heavy agent session whose assistant turns carry
  * thinking blocks is an orchestrator sub-agent, not a human chat.
@@ -43,12 +49,16 @@ export function isSubAgentRequest(body, clientTool = null) {
   }
 
   // Claude Code identifies itself here even when the UA is not recognised (the
-  // Desktop/Cowork third-party entrypoint). Its Messages API parser is strict:
-  // a synthetic 200 is worse than the upstream error.
+  // Desktop/Cowork third-party entrypoint). Check every identity it emits: the
+  // Agent SDK/subagent prompt does not contain the "You are Claude Code" prefix.
+  // Its Messages API parser is strict: a synthetic 200 is worse than the
+  // upstream error.
   const systemText = Array.isArray(body.system)
     ? body.system.map((b) => b?.text || "").join("\n")
     : (typeof body.system === "string" ? body.system : "");
-  if (clientTool === "claude" || systemText.includes("You are Claude Code")) return false;
+  if (clientTool === "claude" || CLAUDE_SYSTEM_MARKERS.some((marker) => systemText.includes(marker))) {
+    return false;
+  }
 
   if (Array.isArray(body.messages) && body.messages.length > 5) {
     const toolCount = Array.isArray(body.tools) ? body.tools.length : 0;

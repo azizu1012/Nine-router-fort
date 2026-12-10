@@ -2,6 +2,7 @@
 
 ## Fixes
 - **Claude Code / Cowork**: stop classifying normal long, tool-heavy Claude sessions as orchestrator sub-agents, so a provider 503 reaches the combo instead of turning into a synthetic HTTP 200. When the fallback does apply, answer in the client's own wire format — Anthropic Message/SSE with `event:` frames, OpenAI chat, or Responses — and let a combo try its remaining members before accepting the degraded 200 (`x-9r-subagent-fallback`).
+- **Sub-agent fallback**: also recognise the Claude Agent SDK/non-interactive identity `You are a Claude agent…`. It lacks the `You are Claude Code` prefix, so Desktop/Cowork requests whose UA was not detected used to fall through to the shape heuristic and receive a synthetic 200 their Messages parser rejects.
 
 # v0.5.131 (2026-12-09)
 
