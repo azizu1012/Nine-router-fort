@@ -119,3 +119,24 @@ export const GOOGLE_OAUTH_CLIENT = {
   clientId: process.env.GOOGLE_CLIENT_ID,
   clientSecret: process.env.GOOGLE_CLIENT_SECRET
 };
+
+// Google AI Plan OAuth client credentials — loaded from environment only.
+// SECURITY: no hardcoded fallback (upstream ships a literal secret here; the
+// fork must not). Set GOOGLE_AI_PLAN_CLIENT_ID + GOOGLE_AI_PLAN_CLIENT_SECRET in .env
+export const GOOGLE_AI_PLAN_OAUTH_CLIENT = {
+  clientId: process.env.GOOGLE_AI_PLAN_CLIENT_ID,
+  clientSecret: process.env.GOOGLE_AI_PLAN_CLIENT_SECRET
+};
+
+// OpenCode Console device sign-in — the account behind both OpenCode Go and Zen billing.
+// Public device-flow client id shared by the official CLI and desktop app.
+export const OPENCODE_CONSOLE_OAUTH = {
+  clientId: "opencode-cli",
+  server: "https://opencode.ai/console",
+  deviceCodeUrl: "https://opencode.ai/console/auth/device/code",
+  tokenUrl: "https://opencode.ai/console/auth/device/token",
+  refreshUrl: "https://opencode.ai/console/auth/device/token",
+  refresh: { encoding: "json" },
+  refreshLeadMs: 5 * 60 * 1000,
+  userAgent: "opencode/1.18.31"
+};

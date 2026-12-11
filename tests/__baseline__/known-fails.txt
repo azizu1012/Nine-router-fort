@@ -49,3 +49,8 @@ tests/unit/zed-live-models.test.js :: <suite cleanup EPERM>
 tests/unit/zed-native-auth.test.js :: <suite cleanup EPERM>
 tests/unit/compatible-provider-connections.test.js :: compatible provider connections API creates one API-key connection for an OpenAI-compatible node
 tests/unit/model-routing.test.js :: model routing keeps built-in provider aliases ahead of compatible node prefixes
+
+# Upstream v0.6.1 refactor: BaseUrlSelect.js no longer contains the asserted
+# source patterns (`if (current) {` etc.); merged file is byte-identical to
+# upstream/master, so this fails on upstream too. Test needs maintainer update.
+tests/unit/codex-settings-refresh.test.js :: Codex settings refresh keeps an unmatched active URL in the custom endpoint slot

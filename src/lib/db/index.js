@@ -31,7 +31,7 @@ export {
 
 // API keys
 export {
-  getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey,
+  getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey, getApiKeyPeriodUsage,
 } from "./repos/apiKeysRepo.js";
 
 // Combos
@@ -80,8 +80,10 @@ export async function exportDb() {
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({
-      id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt,
+      id: r.id, key: r.key, name: r.name, note: r.note || null, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt,
       access: keyAccessFromColumns(r.accessRestricted, r.accessAllow),
+      limit: r.limitType && r.limitValue > 0 ? { type: r.limitType, value: r.limitValue, reset: r.limitReset || "never" } : null,
+      expiresAt: r.expiresAt || null,
       allowedProviders: r.allowedProviders ? parseJson(r.allowedProviders) : null,
       limitTpm: r.limitTpm || null, limitRpd: r.limitRpd || null, limitConcurrency: r.limitConcurrency || null,
     })),
@@ -153,10 +155,11 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, allowedProviders, limitTpm, limitRpd, limitConcurrency) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, limitType, limitValue, limitReset, expiresAt, allowedProviders, limitTpm, limitRpd, limitConcurrency) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), 
+          k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(),
           cols.accessRestricted, cols.accessAllow,
+          k.limit?.type || k.limitType || null, k.limit?.value ?? k.limitValue ?? null, k.limit?.reset || k.limitReset || null, k.expiresAt || null,
           Array.isArray(k.allowedProviders) && k.allowedProviders.length ? JSON.stringify(k.allowedProviders) : null,
           k.limitTpm || null, k.limitRpd || null, k.limitConcurrency || null
         ]

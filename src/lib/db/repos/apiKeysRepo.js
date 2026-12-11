@@ -2,6 +2,16 @@ import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
+import { isKeyExpired, limitPeriodBounds } from "@/shared/utils/keyLimits.js";
+
+function limitFromColumns(row) {
+  if (!row.limitType || !(row.limitValue > 0)) return null;
+  return { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" };
+}
+
+function limitToColumns(limit) {
+  return limit ? [limit.type, limit.value, limit.reset] : [null, null, null];
+}
 
 function parseList(value) {
   if (!value) return null;
@@ -20,10 +30,13 @@ function rowToKey(row) {
     id: row.id,
     key: row.key,
     name: row.name,
+    note: row.note || null,
     machineId: row.machineId,
     isActive: row.isActive === 1 || row.isActive === true,
     createdAt: row.createdAt,
     access: keyAccessFromColumns(row.accessRestricted, row.accessAllow),
+    limit: limitFromColumns(row),
+    expiresAt: row.expiresAt || null,
     allowedProviders: parseList(row.allowedProviders),
     limitTpm: row.limitTpm || null,
     limitRpd: row.limitRpd || null,
@@ -80,11 +93,14 @@ export async function createApiKey(name, machineId, options = {}) {
   const apiKey = {
     id: uuidv4(),
     name,
+    note: null,
     key: result.key,
     machineId,
     isActive: true,
     createdAt: new Date().toISOString(),
     access: { restricted: false, allow: [] },
+    limit: options.limit || null,
+    expiresAt: options.expiresAt || null,
     allowedProviders,
     limitTpm: normalizeLimit(options.limitTpm),
     limitRpd: normalizeLimit(options.limitRpd),
@@ -92,10 +108,11 @@ export async function createApiKey(name, machineId, options = {}) {
   };
   const cols = keyAccessToColumns(KEY_ACCESS_UNRESTRICTED);
   db.run(
-    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, allowedProviders, limitTpm, limitRpd, limitConcurrency) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, expiresAt, allowedProviders, limitTpm, limitRpd, limitConcurrency) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       apiKey.id, apiKey.key, apiKey.name, apiKey.machineId, 1, apiKey.createdAt,
-      cols.accessRestricted, cols.accessAllow,
+      cols.accessRestricted, cols.accessAllow, apiKey.note,
+      ...limitToColumns(apiKey.limit), apiKey.expiresAt,
       apiKey.allowedProviders ? JSON.stringify(apiKey.allowedProviders) : null,
       apiKey.limitTpm, apiKey.limitRpd, apiKey.limitConcurrency,
     ]
@@ -120,12 +137,13 @@ export async function updateApiKey(id, data) {
       if (field in data) merged[field] = normalizeLimit(data[field]);
     }
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, allowedProviders = ?, limitTpm = ?, limitRpd = ?, limitConcurrency = ? WHERE id = ?`,
+      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ?, allowedProviders = ?, limitTpm = ?, limitRpd = ?, limitConcurrency = ? WHERE id = ?`,
       [
-        merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0, 
-        cols.accessRestricted, cols.accessAllow,
+        merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0,
+        cols.accessRestricted, cols.accessAllow, merged.note || null,
+        ...limitToColumns(merged.limit), merged.expiresAt || null,
         merged.allowedProviders ? JSON.stringify(merged.allowedProviders) : null,
-        merged.limitTpm, merged.limitRpd, merged.limitConcurrency, id,
+        merged.limitTpm || null, merged.limitRpd || null, merged.limitConcurrency || null, id,
       ]
     );
     result = rowToKey(db.get(`SELECT * FROM apiKeys WHERE id = ?`, [id]));
@@ -141,7 +159,19 @@ export async function deleteApiKey(id) {
 
 export async function validateApiKey(key) {
   const db = await getAdapter();
-  const row = db.get(`SELECT isActive FROM apiKeys WHERE key = ?`, [key]);
-  if (!row) return false;
+  const row = db.get(`SELECT isActive, expiresAt FROM apiKeys WHERE key = ?`, [key]);
+  if (!row || isKeyExpired(row)) return false;
   return row.isActive === 1 || row.isActive === true;
+}
+
+/** Spend of `key` in its limit's current reset period: { cost, tokens }. */
+export async function getApiKeyPeriodUsage(key, reset, now = new Date()) {
+  const db = await getAdapter();
+  const { start } = limitPeriodBounds(reset, now);
+  const row = db.get(
+    `SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens
+     FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ?" : ""}`,
+    start ? [key, start.toISOString()] : [key]
+  );
+  return { cost: row?.cost || 0, tokens: row?.tokens || 0 };
 }
