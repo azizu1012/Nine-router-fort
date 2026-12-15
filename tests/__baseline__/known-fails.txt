@@ -32,6 +32,7 @@ tests/unit/combo-autoswitch.test.js :: reorderByCapabilities keeps order when no
 # Live call: the upstream now answers "Unsupported model mimo-auto", the only model the
 # (hidden since 6d96e24b) mimo-free / mmf providers list.
 tests/unit/mimo-free.live.test.js :: MiMo Free anti-abuse gate (live) chat WITH Chrome User-Agent → 200
+tests/unit/mimo-free.live.test.js :: MiMo Free bootstrap (live) bootstrap returns 200 with JWT
 
 # Cannot load in this repo: benchmarks lowdb (removed in bee8dad9) / imports the cloud/ worker,
 # which is not part of this repository.
@@ -49,8 +50,16 @@ tests/unit/zed-live-models.test.js :: <suite cleanup EPERM>
 tests/unit/zed-native-auth.test.js :: <suite cleanup EPERM>
 tests/unit/compatible-provider-connections.test.js :: compatible provider connections API creates one API-key connection for an OpenAI-compatible node
 tests/unit/model-routing.test.js :: model routing keeps built-in provider aliases ahead of compatible node prefixes
+tests/unit/anthropic-pricing-accuracy.test.js :: <suite cleanup EPERM>
+tests/unit/custom-model-declared-caps-db.test.js :: <suite cleanup EPERM>
+tests/unit/oauth-reconnect-connection.test.js :: <suite cleanup EPERM>
 
 # Upstream v0.6.1 refactor: BaseUrlSelect.js no longer contains the asserted
 # source patterns (`if (current) {` etc.); merged file is byte-identical to
 # upstream/master, so this fails on upstream too. Test needs maintainer update.
 tests/unit/codex-settings-refresh.test.js :: Codex settings refresh keeps an unmatched active URL in the custom endpoint slot
+
+# Upstream v0.6.2 test shells out to `openssl` in beforeAll to mint a local
+# cert; not on PATH on this Windows host, so the suite fails in setup
+# (proxy stays undefined). Passes where openssl exists; not a merge regression.
+tests/unit/cursor-agent-h2-proxy.test.js :: <suite setup: openssl not found>

@@ -213,11 +213,11 @@
     "baseUrl": "https://chatgpt.com/backend-api/codex/responses",
     "format": "openai-responses",
     "forceStream": true,
-    "cliVersion": "0.167.1",
+    "cliVersion": "0.177.1",
     "headers": {
       "originator": "codex_cli_rs",
-      "User-Agent": "codex_cli_rs/0.167.1",
-      "version": "0.167.1"
+      "User-Agent": "codex_cli_rs/0.177.1",
+      "version": "0.177.1"
     },
     "usage": {
       "url": "https://chatgpt.com/backend-api/wham/usage",
@@ -1494,6 +1494,9 @@
     "headers": {
       "User-Agent": "opencode/2.5.1"
     },
+    "usage": {
+      "quotaBaseUrl": "https://generativelanguage.googleapis.com/v1alpha/models"
+    },
     "retry": {
       "403": {
         "attempts": 4
@@ -1512,5 +1515,15 @@
       }
     },
     "tokenUrl": "https://oauth2.googleapis.com/token"
+  },
+  "chatgpt": {
+    "baseUrl": "https://api.openai.com/v1/responses",
+    "format": "openai-responses",
+    "forceStream": true,
+    "headers": {
+      "User-Agent": "9Router"
+    },
+    "clientId": "dynamic_agent_client",
+    "tokenUrl": "https://auth.openai.com/api/accounts/oauth/token"
   }
 }
