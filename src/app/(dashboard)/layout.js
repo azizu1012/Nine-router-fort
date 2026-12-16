@@ -1,4 +1,4 @@
-import { DashboardLayout } from "@/shared/components";
+import DashboardLayout from "@/shared/components/layouts/DashboardLayout";
 import DashboardCacheInvalidator from "./DashboardCacheInvalidator";
 
 export default function DashboardRootLayout({ children }) {
